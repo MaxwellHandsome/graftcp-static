@@ -85,6 +85,14 @@ GO_CACHE_DIR ?= $(CURDIR)/$(LOCAL_DIR)/.cache/go-build
 GO_MOD_CACHE_DIR ?= $(CURDIR)/.gomodcache
 
 CC_MACHINE := $(shell $(CC) -dumpmachine 2>/dev/null)
+TARGET_GOOS ?= $(GOOS)
+ifeq ($(TARGET_GOOS),)
+ifneq ($(findstring android,$(CC_MACHINE)),)
+	TARGET_GOOS := android
+else
+	TARGET_GOOS := linux
+endif
+endif
 TARGET_GOARCH :=
 TARGET_GOARM :=
 ifneq ($(findstring x86_64,$(CC_MACHINE)),)
@@ -93,10 +101,10 @@ else ifneq ($(findstring aarch64,$(CC_MACHINE)),)
 	TARGET_GOARCH := arm64
 else ifneq ($(findstring arm,$(CC_MACHINE)),)
 	TARGET_GOARCH := arm
-	ifneq ($(or $(findstring gnueabihf,$(CC_MACHINE)),$(findstring musleabihf,$(CC_MACHINE))),)
+	ifneq ($(or $(findstring gnueabihf,$(CC_MACHINE)),$(findstring musleabihf,$(CC_MACHINE)),$(findstring armv7,$(CC_MACHINE))),)
 		TARGET_GOARM := 7
 	endif
-else ifneq ($(or $(findstring i386,$(CC_MACHINE)),$(findstring i486,$(CC_MACHINE)),$(findstring i586,$(CC_MACHINE)),$(findstring i686,$(CC_MACHINE))),)
+else ifneq ($(or $(findstring i386,$(CC_MACHINE)),$(findstring i486,$(CC_MACHINE)),$(findstring i586,$(CC_MACHINE)),$(findstring i686,$(CC_MACHINE)),$(findstring x86,$(CC_MACHINE))),)
 	TARGET_GOARCH := 386
 endif
 
@@ -113,7 +121,7 @@ GO_ENV = GOTOOLCHAIN=local GOCACHE=$(call shell_quote,$(GO_CACHE_DIR)) GOMODCACH
 	CGO_ENABLED=1 CC=$(call shell_quote,$(CC)) CXX=$(call shell_quote,$(CXX)) AR=$(call shell_quote,$(AR)) \
 	CGO_CPPFLAGS=$(call shell_quote,$(CGO_CPPFLAGS))" -DGRAFTCP_ARCHIVE_HASH=$$(sha256sum libgraftcp.a $(LIB_OBJS) | sha256sum | cut -d ' ' -f 1)"
 ifdef TARGET_GOARCH
-	GO_ENV += GOOS=linux GOARCH=$(TARGET_GOARCH)
+	GO_ENV += GOOS=$(TARGET_GOOS) GOARCH=$(TARGET_GOARCH)
 endif
 ifdef TARGET_GOARM
 	GO_ENV += GOARM=$(TARGET_GOARM)

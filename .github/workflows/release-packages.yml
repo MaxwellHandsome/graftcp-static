@@ -47,18 +47,62 @@ jobs:
             package_arch: amd64
             apt_packages: gcc
             cross_compile: ""
+            package_formats: tar.gz,deb,rpm
           - target: linux-arm64
             package_arch: arm64
             apt_packages: gcc-aarch64-linux-gnu
             cross_compile: aarch64-linux-gnu-
+            package_formats: tar.gz,deb,rpm
           - target: linux-armv7
             package_arch: arm7
             apt_packages: gcc-arm-linux-gnueabihf
             cross_compile: arm-linux-gnueabihf-
+            package_formats: tar.gz,deb,rpm
           - target: linux-386
             package_arch: "386"
             apt_packages: gcc-i686-linux-gnu
             cross_compile: i686-linux-gnu-
+            package_formats: tar.gz,deb,rpm
+          - target: linux-amd64-static
+            package_arch: amd64
+            zig_target: x86_64-linux-musl
+            static: "1"
+            package_formats: tar.gz
+          - target: linux-arm64-static
+            package_arch: arm64
+            zig_target: aarch64-linux-musl
+            static: "1"
+            package_formats: tar.gz
+          - target: linux-armv7-static
+            package_arch: arm7
+            zig_target: arm-linux-musleabihf
+            static: "1"
+            package_formats: tar.gz
+          - target: linux-386-static
+            package_arch: "386"
+            zig_target: x86-linux-musl
+            static: "1"
+            package_formats: tar.gz
+          - target: android-arm64
+            package_arch: arm64
+            target_goos: android
+            android_cc: aarch64-linux-android24-clang
+            package_formats: tar.gz
+          - target: android-armv7
+            package_arch: arm7
+            target_goos: android
+            android_cc: armv7a-linux-androideabi24-clang
+            package_formats: tar.gz
+          - target: android-amd64
+            package_arch: amd64
+            target_goos: android
+            android_cc: x86_64-linux-android24-clang
+            package_formats: tar.gz
+          - target: android-386
+            package_arch: "386"
+            target_goos: android
+            android_cc: i686-linux-android24-clang
+            package_formats: tar.gz
 
     steps:
       - name: Check out release source
@@ -73,15 +117,52 @@ jobs:
           go-version-file: local/go.mod
           cache-dependency-path: local/go.sum
 
+      - name: Set up Zig
+        if: matrix.zig_target != ''
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y make binutils "${{ matrix.apt_packages }}"
-          go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}"
+          sudo apt-get install -y make binutils ${{ matrix.apt_packages }}
+          if [[ "${{ matrix.package_formats }}" == *deb* || "${{ matrix.package_formats }}" == *rpm* ]]; then
+            go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}"
+          fi
 
       - name: Build packages
+        env:
+          PACKAGE_FORMATS: ${{ matrix.package_formats }}
+          STATIC: ${{ matrix.static || '0' }}
+          TARGET_GOOS: ${{ matrix.target_goos || '' }}
         run: |
           export PATH="${HOME}/go/bin:${PATH}"
+          if [[ -n "${{ matrix.zig_target }}" ]]; then
+            wrapper_dir="$(mktemp -d "${RUNNER_TEMP}/zig-cc.XXXXXXXX")"
+            cat > "${wrapper_dir}/cc" <<EOF
+          #!/usr/bin/env bash
+          exec zig cc -target ${{ matrix.zig_target }} "\$@"
+          EOF
+            cat > "${wrapper_dir}/cxx" <<EOF
+          #!/usr/bin/env bash
+          exec zig c++ -target ${{ matrix.zig_target }} "\$@"
+          EOF
+            cat > "${wrapper_dir}/ar" <<'EOF'
+          #!/usr/bin/env bash
+          exec zig ar "$@"
+          EOF
+            chmod +x "${wrapper_dir}/cc" "${wrapper_dir}/cxx" "${wrapper_dir}/ar"
+            export CC="${wrapper_dir}/cc"
+            export CXX="${wrapper_dir}/cxx"
+            export AR="${wrapper_dir}/ar"
+          elif [[ -n "${{ matrix.android_cc }}" ]]; then
+            ndk_home="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT}}}"
+            ndk_bin="${ndk_home}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+            export CC="${ndk_bin}/${{ matrix.android_cc }}"
+            export CXX="${ndk_bin}/${{ matrix.android_cc }}++"
+            export AR="${ndk_bin}/llvm-ar"
+          fi
           scripts/build-release-packages.sh \
             "${RELEASE_TAG}" \
             "${{ matrix.target }}" \
